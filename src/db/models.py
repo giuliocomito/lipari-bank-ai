@@ -156,3 +156,21 @@ class DocumentBranch(Base):
 
     document_id: Mapped[str] = mapped_column(String, primary_key=True)
     branch: Mapped[str] = mapped_column(String(16), primary_key=True, index=True)
+
+
+class ComplianceAlert(Base):
+    """Una segnalazione alla Compliance, aperta dall'unico tool dell'agente che scrive."""
+
+    __tablename__ = "compliance_alerts"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=gen_uuid)
+    account_id: Mapped[str] = mapped_column(ForeignKey("accounts.id"), index=True)
+    opened_by: Mapped[str] = mapped_column(String(64))  # lo username preso dal token
+    reason: Mapped[str] = mapped_column(Text)
+    amount: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    # Conto, operatore, giorno e importo. Unica: la stessa segnalazione ripetuta diventa
+    # impossibile per il database, e non soltanto improbabile per il codice.
+    idempotency_key: Mapped[str] = mapped_column(String(128), unique=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC)
+    )
