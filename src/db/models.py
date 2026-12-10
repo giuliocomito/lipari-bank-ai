@@ -18,6 +18,7 @@ from sqlalchemy import (
     String,
     Text,
     false,
+    true,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -144,7 +145,28 @@ class AppUser(Base):
     # Estensione del Giorno 6: la filiale in cui lavora. Vuota per chi sta in sede centrale,
     # che vede i documenti interni di tutte le filiali.
     branch: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    # Un utente disattivato non entra più, anche con un token ancora valido: get_current_user
+    # lo controlla a ogni richiesta. server_default: gli utenti già presenti restano attivi.
+    active: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
     created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC)
+    )
+
+
+class RevokedToken(Base):
+    """I token revocati prima della scadenza, per esempio con il logout.
+
+    Si conserva l'identificativo del token (jti) e non il token: basta a riconoscerlo e, se la
+    tabella venisse letta, non darebbe a nessuno un token da riusare. Le righe servono solo fino
+    alla scadenza del token, dopo la quale la firma lo respinge comunque.
+    """
+
+    __tablename__ = "revoked_tokens"
+
+    jti: Mapped[str] = mapped_column(String(36), primary_key=True)
+    username: Mapped[str] = mapped_column(String(64), index=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    revoked_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(UTC)
     )
 
