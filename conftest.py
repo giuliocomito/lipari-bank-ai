@@ -37,7 +37,7 @@ def modelli_finti() -> Iterator[None]:
     from src.api.advice import get_rewriter
     from src.api.categorize import get_categorize_service
     from src.auth.deps import get_current_user
-    from src.llm.factory import get_embedder, get_llm_provider
+    from src.llm.factory import get_embedder, get_llm_provider, get_llm_riserva
     from src.main import app
     from tests.finti import (
         MARCO,
@@ -48,6 +48,7 @@ def modelli_finti() -> Iterator[None]:
     )
 
     app.dependency_overrides[get_llm_provider] = ModelloEco
+    app.dependency_overrides[get_llm_riserva] = ModelloEco
     app.dependency_overrides[get_categorize_service] = CategorizzazioneARegole
     app.dependency_overrides[get_embedder] = embedder_finto
     app.dependency_overrides[get_rewriter] = riscrittore_spento

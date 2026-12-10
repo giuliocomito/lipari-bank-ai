@@ -16,3 +16,4 @@ class AgentResponse(BaseModel):
     # Chi ha deciso la fine: il modello, oppure il codice per budget, lunghezza o passi finiti.
     stopped_by: Literal["model", "budget", "max_tokens", "max_steps"]
     cost_eur: float  # nella risposta JSON il costo è un numero, come in /chat
+    degraded: bool  # una parte della risposta viene dal modello di riserva, più piccolo

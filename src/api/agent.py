@@ -39,7 +39,7 @@ async def agent(
     # L'operatore entra nei tool dalla factory, preso dal token: nel messaggio c'è solo la domanda.
     tools = build_tools_for(user, deps)
     messaggi = [Message(role="system", content=PROMPT), Message(role="user", content=req.message)]
-    esito = await run_agent(messaggi, tools, deps.llm)
+    esito = await run_agent(messaggi, tools, deps.llm, riserva=deps.riserva)
     return AgentResponse(
         run_id=esito.run_id,
         reply=esito.reply,
@@ -47,4 +47,5 @@ async def agent(
         tool_calls=esito.tool_calls,
         stopped_by=esito.stopped_by,
         cost_eur=float(esito.cost_eur),
+        degraded=esito.degradato,
     )

@@ -60,6 +60,7 @@ def deps_reali(session: AsyncSession) -> Deps:
         retrieval=RetrievalService(session),
         embedder=embedder_finto(),
         llm=ModelloEco(),
+        riserva=ModelloEco(),
     )
 
 
@@ -259,3 +260,40 @@ async def test_messaggio_fuori_misura(client: AsyncClient, messaggio: str) -> No
     async with client as c:
         r = await c.post("/api/ai/agent", json={"message": messaggio})
     assert r.status_code == 422
+
+
+async def test_la_traccia_ricostruisce_la_segnalazione(
+    session: AsyncSession,
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """La prova della traccia: dalle sole righe agent_step si risale alla pratica aperta."""
+    motivo = {"account_id": CONTO_DI_MARCO, "motivo": "Bonifico di 16.000 euro verso Panama"}
+    llm = ModelloCopione(
+        chiede("find_customer_accounts", {"customer_id": CLIENTE_DI_MARCO}),
+        chiede("get_account_balance", {"account_id": CONTO_DI_MARCO}, id_="t2"),
+        chiede("apri_segnalazione_compliance", motivo, id_="t3"),
+        risponde("Ho aperto la segnalazione."),
+    )
+    _con_modello(monkeypatch, llm)
+    with caplog.at_level(logging.INFO):
+        async with client as c:
+            r = await c.post("/api/ai/agent", json={"message": "Segnala il bonifico verso Panama"})
+
+    run_id = r.json()["run_id"]
+    passi = [
+        r.__dict__
+        for r in caplog.records
+        if r.getMessage() == "agent_step" and r.__dict__["run_id"] == run_id
+    ]
+    assert [(p["step"], p["tool"], p["result_kind"]) for p in passi] == [
+        (1, "find_customer_accounts", "ok"),
+        (2, "get_account_balance", "ok"),
+        (3, "apri_segnalazione_compliance", "ok"),
+    ]
+    # le letture lasciano l'impronta, la scrittura il numero della pratica creata
+    assert passi[1]["tool_args"]["account_id"].endswith(impronta(CONTO_DI_MARCO))
+    assert passi[2]["tool_args"] == "<omessi>"
+    pratica = (await session.execute(select(ComplianceAlert.id))).scalar_one()
+    assert passi[2]["receipt"] == pratica

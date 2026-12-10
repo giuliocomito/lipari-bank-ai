@@ -39,7 +39,15 @@ def _anthropic() -> AsyncAnthropic:
 
 
 def get_llm_provider() -> LLMProvider:
-    modello = settings.default_model
+    return _provider(settings.default_model)
+
+
+def get_llm_riserva() -> LLMProvider:
+    """Il modello di riserva dell'agente (Giorno 7), più economico di quello principale."""
+    return _provider(settings.fallback_model)
+
+
+def _provider(modello: str) -> LLMProvider:
     if modello.startswith("claude"):
         return AnthropicProvider(_anthropic(), modello, settings.llm_effort)
     if modello.startswith("gpt"):

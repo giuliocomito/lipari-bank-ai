@@ -18,7 +18,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from src.agents.loop import BUDGET_PER_RUN, MAX_TOKENS_PER_PASSO, RunResult, run_agent
+from src.agents.loop import BUDGET_PER_RUN, MAX_STEPS, MAX_TOKENS_PER_PASSO, RunResult, run_agent
 from src.agents.registry import Tool
 from src.agents.tools import RicercaArgs, build_tools_for
 from src.api.agent import PROMPT
@@ -26,6 +26,7 @@ from src.llm.anthropic_provider import PRICING
 from src.llm.types import LLMResponse, Message, ToolCall, ToolSpec
 from tests.finti import CLAUDE, MARCO
 
+HAIKU = "claude-haiku-5-5"
 PASSAGGIO = (
     "[paesi_rischio_elevato] " + "Testo della policy sui bonifici verso paesi a rischio. " * 5
 )
@@ -38,9 +39,8 @@ class ModelloAListino:
     esatta, con un valore più basso il testo produce più token di quelli stimati.
     """
 
-    model = CLAUDE
-
-    def __init__(self, uscita: int, caratteri_per_token: float = 2.7) -> None:
+    def __init__(self, uscita: int, caratteri_per_token: float = 2.7, model: str = CLAUDE) -> None:
+        self.model = model
         self.uscita = uscita
         self.caratteri_per_token = caratteri_per_token
         self.chiamate = 0
@@ -52,12 +52,12 @@ class ModelloAListino:
         caratteri = sum(len(m.content) for m in messages)
         caratteri += sum(len(t.model_dump_json()) for t in tools or [])
         entrata = math.ceil(caratteri / self.caratteri_per_token)
-        prezzo_in, prezzo_out = PRICING[CLAUDE]
+        prezzo_in, prezzo_out = PRICING[self.model]
         return LLMResponse(
             content="",
             tokens_used=entrata + self.uscita,
             cost_eur=(entrata * prezzo_in + self.uscita * prezzo_out) / 1000,
-            model=CLAUDE,
+            model=self.model,
             stop_reason="tool_use",
             tool_calls=[
                 ToolCall(
@@ -87,13 +87,18 @@ def _tools() -> list[Tool]:
     ]
 
 
-async def _corsa(uscita: int, caratteri: float, stima: bool) -> RunResult:
+async def _corsa(
+    uscita: int, caratteri: float, stima: bool, riserva: bool = False, max_steps: int = 20
+) -> RunResult:
     messaggi = [
         Message(role="system", content=PROMPT),
         Message(role="user", content="Il bonifico di 12.000 € verso Panama va segnalato?"),
     ]
     llm = ModelloAListino(uscita, caratteri)
-    return await run_agent(messaggi, _tools(), llm, max_steps=20, stima_preventiva=stima)
+    piccolo = ModelloAListino(uscita, caratteri, model=HAIKU) if riserva else None
+    return await run_agent(
+        messaggi, _tools(), llm, riserva=piccolo, max_steps=max_steps, stima_preventiva=stima
+    )
 
 
 def _sforamento(esito: RunResult) -> Decimal:
@@ -102,6 +107,17 @@ def _sforamento(esito: RunResult) -> Decimal:
 
 # uscita per passo (token, ragionamento compreso) e densità del testo vero
 SCENARI: list[tuple[int, float]] = [(300, 2.7), (700, 2.7), (1000, 2.7), (700, 2.0), (1000, 1.5)]
+
+
+@pytest.mark.parametrize(("uscita", "caratteri"), SCENARI)
+async def test_con_la_riserva_la_corsa_fa_piu_passi(uscita: int, caratteri: float) -> None:
+    """La decisione del giorno: sfiorato il tetto, si prosegue con Haiku invece di fermarsi."""
+    solo_opus = await _corsa(uscita, caratteri, stima=True, max_steps=MAX_STEPS)
+    con_haiku = await _corsa(uscita, caratteri, stima=True, riserva=True, max_steps=MAX_STEPS)
+
+    assert solo_opus.stopped_by == "budget" and not solo_opus.degradato
+    assert con_haiku.degradato and con_haiku.steps > solo_opus.steps
+    assert _sforamento(con_haiku) == 0  # il tetto vale anche dopo il cambio di modello
 
 
 @pytest.mark.parametrize(("uscita", "caratteri"), SCENARI)
@@ -139,6 +155,7 @@ async def test_tabella_prima_e_dopo(capsys: pytest.CaptureFixture[str]) -> None:
     for uscita, caratteri in SCENARI:
         prima = await _corsa(uscita, caratteri, stima=False)
         dopo = await _corsa(uscita, caratteri, stima=True)
+        haiku = await _corsa(uscita, caratteri, stima=True, riserva=True, max_steps=MAX_STEPS)
         righe.append(
             {
                 "uscita": uscita,
@@ -149,6 +166,8 @@ async def test_tabella_prima_e_dopo(capsys: pytest.CaptureFixture[str]) -> None:
                 "passi dopo": dopo.steps,
                 "costo dopo €": f"{dopo.cost_eur:.4f}",
                 "sforo dopo €": f"{_sforamento(dopo):.4f}",
+                "passi con Haiku": haiku.steps,
+                "costo con Haiku €": f"{haiku.cost_eur:.4f}",
             }
         )
     with capsys.disabled():

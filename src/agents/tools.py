@@ -1,6 +1,7 @@
 """I cinque tool dell'agente, costruiti per l'operatore della richiesta."""
 
 import logging
+import re
 from decimal import Decimal
 
 from pydantic import BaseModel, Field
@@ -16,6 +17,13 @@ NON_DISPONIBILE = "Non risulta nel portafoglio di questo operatore."
 NESSUN_MOVIMENTO = "Nessun movimento per questo conto."
 NIENTE_NEI_DOCUMENTI = "Niente nei documenti visibili a questo utente."
 SENZA_DATI = frozenset({NON_DISPONIBILE, NESSUN_MOVIMENTO, NIENTE_NEI_DOCUMENTI})
+PRATICA = re.compile(r"[Ss]egnalazione ([0-9a-f-]{36})")
+
+
+def numero_pratica(risultato: str) -> str | None:
+    """Il numero della segnalazione citata nel risultato: un id interno, senza dati del cliente."""
+    trovato = PRATICA.search(risultato)
+    return trovato.group(1) if trovato else None
 
 
 class ClienteArgs(BaseModel):
@@ -165,5 +173,6 @@ def build_tools_for(user: UserContext, deps: Deps) -> list[Tool]:
             SegnalazioneArgs,
             segnalazione,
             senza_dati=SENZA_DATI,
+            ricevuta=numero_pratica,
         ),
     ]

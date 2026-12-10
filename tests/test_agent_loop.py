@@ -18,6 +18,7 @@ from src.agents.loop import (
     run_agent,
 )
 from src.agents.registry import Tool, impronta
+from src.agents.tools import numero_pratica
 from src.llm.anthropic_provider import AnthropicProvider
 from src.llm.types import Message
 from tests.finti import (
@@ -114,6 +115,23 @@ async def test_oltre_il_budget_il_tool_che_scrive_non_parte(spia: Spia) -> None:
     assert (esito.reply, esito.stopped_by, esito.steps) == (BUDGET_REPLY, "budget", 2)
     assert esito.cost_eur == Decimal("0.06")
     assert spia.segnalazioni == []
+
+
+async def test_la_pratica_aperta_arriva_anche_se_la_corsa_si_ferma() -> None:
+    """Il caso della consegna: segnalazione aperta, poi tetto raggiunto prima della risposta."""
+    pratica = "0b5c8a4e-1d2f-4a6b-9c3d-7e8f9a0b1c2d"
+
+    async def segnala(a: SegnalaArgs) -> str:
+        return f"Segnalazione {pratica} aperta. Riferisci all'utente questo numero di pratica."
+
+    tools = [Tool("open_alert", "Apre.", SegnalaArgs, segnala, ricevuta=numero_pratica)]
+    llm = ModelloCopione(
+        chiede("open_alert", {"motivo": "bonifico anomalo verso Panama"}),
+        chiede("open_alert", {"motivo": "bonifico anomalo verso Panama"}, id_="t2"),
+    )
+    esito = await run_agent(DOMANDA, tools, llm, max_steps=1)
+    assert esito.stopped_by == "max_steps"
+    assert esito.reply.startswith(MAX_STEPS_REPLY) and pratica in esito.reply
 
 
 async def test_risposta_troncata_non_esegue_i_tool(spia: Spia) -> None:

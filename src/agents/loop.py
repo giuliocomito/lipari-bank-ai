@@ -6,8 +6,8 @@ ognuna lascia il suo nome in `stopped_by`, perché chi legge la risposta deve sa
 conclusione del modello o un'interruzione decisa dal codice:
 
 - "model": il modello ha risposto senza chiedere tool;
-- "budget": la prossima chiamata, nel caso peggiore, porterebbe la corsa oltre BUDGET_PER_RUN,
-  oppure l'ha già portata oltre;
+- "budget": la prossima chiamata, nel caso peggiore, porterebbe la corsa oltre BUDGET_PER_RUN
+  anche con il modello di riserva, oppure l'ha già portata oltre;
 - "max_tokens": la risposta è stata troncata dal limite di token, e i tool non si eseguono;
 - "max_steps": i passi sono finiti senza una risposta.
 """
@@ -57,12 +57,14 @@ class RunResult:
     stopped_by: StoppedBy
     cost_eur: Decimal
     tools_usati: list[str] = field(default_factory=list)  # in ordine, per i test e la traccia
+    degradato: bool = False  # True se una parte della corsa è passata al modello di riserva
 
 
 async def run_agent(
     messaggi: list[Message],
     tools: list[Tool],
     llm: LLMProvider,
+    riserva: LLMProvider | None = None,
     max_steps: int = MAX_STEPS,
     budget: Decimal = BUDGET_PER_RUN,
     stima_preventiva: bool = True,  # False solo per misurare il ciclo senza l'estensione
@@ -75,8 +77,14 @@ async def run_agent(
     costo = Decimal("0")
     chiamate = 0
     usati: list[str] = []
+    pratiche: list[str] = []  # ricevute dei tool che scrivono: le azioni già avvenute
+    degradato = False
 
     def esito(reply: str, passi: int, motivo: StoppedBy) -> RunResult:
+        if motivo != "model" and pratiche:
+            # Un'azione già fatta non sparisce perché la corsa si è fermata: l'operatore deve
+            # ricevere il numero di pratica anche quando la risposta non è completa.
+            reply += f" Nel frattempo risulta aperta la segnalazione {', '.join(pratiche)}."
         logger.info(
             "agent_run",
             extra={
@@ -85,15 +93,32 @@ async def run_agent(
                 "tool_calls": chiamate,
                 "stopped_by": motivo,
                 "cost_eur": str(costo),
+                "degradato": degradato,
             },
         )
-        return RunResult(run_id, reply, passi, chiamate, motivo, costo, usati)
+        return RunResult(run_id, reply, passi, chiamate, motivo, costo, usati, degradato)
 
     for passo in range(1, max_steps + 1):
         # Estensione G7: la chiamata si fa solo se, nel caso peggiore, la corsa resta nel budget.
         # Senza questo controllo il ciclo scopre di aver sforato quando ha già pagato.
         if stima_preventiva:
             previsto = stima_passo(llm.model, conversazione, specifiche, MAX_TOKENS_PER_PASSO)
+            if costo + previsto > budget and riserva is not None and not degradato:
+                # Invece di fermarsi, la corsa continua con il modello piccolo, se ci sta.
+                previsto_riserva = stima_passo(
+                    riserva.model, conversazione, specifiche, MAX_TOKENS_PER_PASSO
+                )
+                if costo + previsto_riserva <= budget:
+                    logger.info(
+                        "agent_degrada",
+                        extra={
+                            "run_id": run_id,
+                            "step": passo,
+                            "da": llm.model,
+                            "a": riserva.model,
+                        },
+                    )
+                    llm, previsto, degradato = riserva, previsto_riserva, True
             if costo + previsto > budget:
                 logger.info(
                     "agent_budget_preventivo",
@@ -129,6 +154,11 @@ async def run_agent(
             chiamate += 1
             usati.append(call.name)
             tipo = tipo_esito(tool, risultato)
+            ricevuta = None
+            if tool and tool.scrive and tipo == "ok":
+                ricevuta = tool.ricevuta(risultato) if tool.ricevuta else impronta(risultato)
+                if tool.ricevuta and ricevuta:
+                    pratiche.append(ricevuta)
             logger.info(
                 "agent_step",
                 extra={
@@ -138,10 +168,8 @@ async def run_agent(
                     "tool_args": argomenti_per_il_log(tool, call.arguments),
                     "result_kind": tipo,
                     "result_len": len(risultato),
-                    # la ricevuta di un'azione che scrive: un'impronta, non il testo
-                    "receipt": impronta(risultato)
-                    if tool and tool.scrive and tipo == "ok"
-                    else None,
+                    # la ricevuta di un'azione che scrive: l'id di ciò che ha creato, non il testo
+                    "receipt": ricevuta,
                     "duration_ms": round((time.perf_counter() - inizio) * 1000),
                 },
             )

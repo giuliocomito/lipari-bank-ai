@@ -21,6 +21,9 @@ class Tool:
     scrive: bool = True  # chi non lo dichiara è trattato come un tool che scrive
     # Le risposte che dicono «il dato non c'è»: nella traccia diventano result_kind="vuoto".
     senza_dati: frozenset[str] = frozenset()
+    # Per un tool che scrive: estrae dal risultato l'identificativo di ciò che ha creato, che
+    # nella traccia diventa la ricevuta. Senza, la ricevuta è l'impronta del risultato.
+    ricevuta: Callable[[str], str | None] | None = None
 
     def to_spec(self) -> ToolSpec:
         """Lo schema per il modello, ricavato dal modello Pydantic che valida gli argomenti.
