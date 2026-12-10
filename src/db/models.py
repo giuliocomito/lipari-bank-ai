@@ -196,3 +196,24 @@ class ComplianceAlert(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(UTC)
     )
+
+
+class AgentRun(Base):
+    """Una corsa dell'agente con il suo costo, perché il tetto di spesa giornaliero la conti.
+
+    Senza questa tabella il tetto sommava soltanto i messaggi della chat, e le corse
+    dell'agente, che costano fino a sei chiamate al modello, restavano invisibili.
+    """
+
+    __tablename__ = "agent_runs"
+
+    run_id: Mapped[str] = mapped_column(String(36), primary_key=True)  # lo stesso dei log
+    username: Mapped[str] = mapped_column(String(64), index=True)
+    steps: Mapped[int] = mapped_column(Integer)
+    tool_calls: Mapped[int] = mapped_column(Integer)
+    stopped_by: Mapped[str] = mapped_column(String(16))
+    degraded: Mapped[bool] = mapped_column(Boolean)
+    cost_eur: Mapped[Decimal] = mapped_column(Numeric(12, 6))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC), index=True
+    )

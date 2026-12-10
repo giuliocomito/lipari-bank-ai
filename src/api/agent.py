@@ -10,6 +10,7 @@ from src.agents.tools import build_tools_for
 from src.api.advice import limiter
 from src.auth.deps import UserContext, get_current_user
 from src.config import settings
+from src.db.models import AgentRun
 from src.db.repos import ChatRepository
 from src.db.session import get_db
 from src.llm.prompt import load_prompt
@@ -40,6 +41,19 @@ async def agent(
     tools = build_tools_for(user, deps)
     messaggi = [Message(role="system", content=PROMPT), Message(role="user", content=req.message)]
     esito = await run_agent(messaggi, tools, deps.llm, riserva=deps.riserva)
+    # La spesa della corsa entra nel tetto giornaliero, come quella della chat.
+    session.add(
+        AgentRun(
+            run_id=esito.run_id,
+            username=user.username,
+            steps=esito.steps,
+            tool_calls=esito.tool_calls,
+            stopped_by=esito.stopped_by,
+            degraded=esito.degradato,
+            cost_eur=esito.cost_eur,
+        )
+    )
+    await session.commit()
     return AgentResponse(
         run_id=esito.run_id,
         reply=esito.reply,

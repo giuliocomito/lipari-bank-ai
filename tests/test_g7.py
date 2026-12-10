@@ -24,7 +24,7 @@ from src.agents.tools import (
 from src.api.advice import limiter
 from src.api.agent import PROMPT
 from src.auth.deps import get_current_user
-from src.db.models import ComplianceAlert
+from src.db.models import AgentRun, ComplianceAlert
 from src.db.repos import AccountRepository, MovementRepository
 from src.db.session import AsyncSessionLocal, engine
 from src.llm.factory import get_llm_provider
@@ -45,7 +45,9 @@ async def session() -> AsyncIterator[AsyncSession]:
 
     await engine.dispose()
     async with engine.begin() as c:
-        await c.execute(text("TRUNCATE compliance_alerts, movements, accounts, customers CASCADE"))
+        await c.execute(
+            text("TRUNCATE agent_runs, compliance_alerts, movements, accounts, customers CASCADE")
+        )
     await main()  # due clienti, tre conti, i movimenti con i due bonifici verso Panama
     async with AsyncSessionLocal() as s:
         yield s
@@ -297,3 +299,21 @@ async def test_la_traccia_ricostruisce_la_segnalazione(
     assert passi[2]["tool_args"] == "<omessi>"
     pratica = (await session.execute(select(ComplianceAlert.id))).scalar_one()
     assert passi[2]["receipt"] == pratica
+
+
+async def test_la_corsa_entra_nel_tetto_giornaliero(
+    session: AsyncSession, client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """La voce «mille richieste al minuto»: la spesa dell'agente ora si registra e si conta."""
+    llm = ModelloCopione(risponde("Buongiorno", costo="0.03"))
+    _con_modello(monkeypatch, llm)
+    async with client as c:
+        r = await c.post("/api/ai/agent", json={"message": "ciao"})
+        corsa = await session.get(AgentRun, r.json()["run_id"])
+        assert corsa is not None and corsa.cost_eur == Decimal("0.03")
+        assert (corsa.username, corsa.stopped_by) == (MARCO.username, "model")
+
+        # con il tetto già speso dalle corse, la corsa successiva non parte
+        monkeypatch.setattr("src.api.agent.settings.daily_budget_eur", Decimal("0.03"))
+        r = await c.post("/api/ai/agent", json={"message": "ciao"})
+    assert r.status_code == 429

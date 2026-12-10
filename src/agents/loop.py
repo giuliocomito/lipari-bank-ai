@@ -12,6 +12,7 @@ conclusione del modello o un'interruzione decisa dal codice:
 - "max_steps": i passi sono finiti senza una risposta.
 """
 
+import asyncio
 import json
 import logging
 import time
@@ -35,6 +36,9 @@ BUDGET_PER_RUN = Decimal("0.05")  # euro per corsa, controllato prima e dopo ogn
 # Su Claude il ragionamento rientra in max_tokens: con 500, come nel Blueprint, un passo che
 # ragiona a lungo verrebbe troncato prima di chiedere il tool. Il valore va misurato.
 MAX_TOKENS_PER_PASSO = 1000
+# Un tool che non risponde entro questo tempo diventa un errore per il modello, e la corsa
+# continua: senza limite, una query bloccata terrebbe ferma la corsa e la richiesta HTTP.
+TIMEOUT_TOOL_S = 5.0
 MAX_STEPS_REPLY = (
     "Non ho completato la richiesta entro i passi previsti: la risposta non c'è. "
     "Riformula la domanda in modo più circoscritto."
@@ -195,8 +199,9 @@ async def _execute(tool: Tool | None, call: ToolCall, per_nome: dict[str, Tool])
         # gli errori di Pydantic dicono al modello quale campo correggere
         return f"ERRORE di validazione degli argomenti: {e.errors(include_url=False)}"
     try:
-        return await tool.run(argomenti)
-    except Exception as e:
+        async with asyncio.timeout(TIMEOUT_TOOL_S):
+            return await tool.run(argomenti)
+    except Exception as e:  # TimeoutError compreso
         # al modello non va il messaggio dell'eccezione, che può contenere dati o SQL
         logger.exception("tool_fallito", extra={"tool": tool.name, "errore": type(e).__name__})
         return (

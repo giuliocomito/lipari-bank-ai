@@ -4,6 +4,7 @@ Il modello è un finto che segue un copione: ogni chiamata restituisce la rispos
 Così il test decide che cosa «pensa» il modello e controlla soltanto il codice del ciclo.
 """
 
+import asyncio
 import logging
 from decimal import Decimal
 
@@ -170,6 +171,23 @@ async def test_eccezione_del_tool_non_arriva_al_modello(caplog: pytest.LogCaptur
     errore = llm.ricevuti[1][-1].content
     assert errore.startswith("ERRORE: il tool 'get_balance'") and "SELECT" not in errore
     assert any(r.getMessage() == "tool_fallito" for r in caplog.records)
+
+
+async def test_un_tool_che_non_risponde_diventa_un_errore(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """La voce della revisione: un tool bloccato al terzo passo non ferma la corsa."""
+    monkeypatch.setattr("src.agents.loop.TIMEOUT_TOOL_S", 0.05)
+
+    async def bloccato(a: SaldoArgs) -> str:
+        await asyncio.sleep(10)
+        return "mai"
+
+    tools = [Tool("get_balance", "Saldo.", SaldoArgs, bloccato, scrive=False)]
+    llm = ModelloCopione(chiede("get_balance", {"account_id": "IT1"}), risponde("non disponibile"))
+    esito = await run_agent(DOMANDA, tools, llm)
+    assert llm.ricevuti[1][-1].content.startswith("ERRORE: il tool 'get_balance'")
+    assert (esito.stopped_by, esito.reply) == ("model", "non disponibile")
 
 
 async def test_la_traccia_non_contiene_i_valori(
