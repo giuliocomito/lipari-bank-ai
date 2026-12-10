@@ -6,7 +6,8 @@ ognuna lascia il suo nome in `stopped_by`, perché chi legge la risposta deve sa
 conclusione del modello o un'interruzione decisa dal codice:
 
 - "model": il modello ha risposto senza chiedere tool;
-- "budget": il costo della corsa ha superato BUDGET_PER_RUN;
+- "budget": la prossima chiamata, nel caso peggiore, porterebbe la corsa oltre BUDGET_PER_RUN,
+  oppure l'ha già portata oltre;
 - "max_tokens": la risposta è stata troncata dal limite di token, e i tool non si eseguono;
 - "max_steps": i passi sono finiti senza una risposta.
 """
@@ -24,12 +25,13 @@ from pydantic import ValidationError
 
 from src.agents.registry import Tool, impronta
 from src.llm.client import LLMProvider
+from src.llm.stima import stima_passo
 from src.llm.types import Message, ToolCall
 
 logger = logging.getLogger(__name__)
 
 MAX_STEPS = 6
-BUDGET_PER_RUN = Decimal("0.05")  # euro per corsa, controllato dopo ogni chiamata al modello
+BUDGET_PER_RUN = Decimal("0.05")  # euro per corsa, controllato prima e dopo ogni chiamata
 # Su Claude il ragionamento rientra in max_tokens: con 500, come nel Blueprint, un passo che
 # ragiona a lungo verrebbe troncato prima di chiedere il tool. Il valore va misurato.
 MAX_TOKENS_PER_PASSO = 1000
@@ -63,6 +65,7 @@ async def run_agent(
     llm: LLMProvider,
     max_steps: int = MAX_STEPS,
     budget: Decimal = BUDGET_PER_RUN,
+    stima_preventiva: bool = True,  # False solo per misurare il ciclo senza l'estensione
 ) -> RunResult:
     """Esegue una corsa dell'agente e restituisce la risposta con il motivo dell'arresto."""
     run_id = str(uuid.uuid4())
@@ -87,6 +90,16 @@ async def run_agent(
         return RunResult(run_id, reply, passi, chiamate, motivo, costo, usati)
 
     for passo in range(1, max_steps + 1):
+        # Estensione G7: la chiamata si fa solo se, nel caso peggiore, la corsa resta nel budget.
+        # Senza questo controllo il ciclo scopre di aver sforato quando ha già pagato.
+        if stima_preventiva:
+            previsto = stima_passo(llm.model, conversazione, specifiche, MAX_TOKENS_PER_PASSO)
+            if costo + previsto > budget:
+                logger.info(
+                    "agent_budget_preventivo",
+                    extra={"run_id": run_id, "step": passo, "previsto_eur": str(previsto)},
+                )
+                return esito(BUDGET_REPLY, passo - 1, "budget")
         risposta = await llm.complete(conversazione, MAX_TOKENS_PER_PASSO, tools=specifiche)
         costo += risposta.cost_eur
 
@@ -96,7 +109,8 @@ async def run_agent(
         if not risposta.tool_calls:
             return esito(risposta.content, passo, "model")
         if costo > budget:
-            # Il controllo sta prima dei tool: un tool che scrive non parte a budget superato.
+            # Resta come rete, perché la stima dell'input può sbagliare. Sta prima dei tool:
+            # un tool che scrive non parte a budget superato.
             return esito(BUDGET_REPLY, passo, "budget")
 
         # La risposta dell'assistente va nella conversazione prima dei risultati dei suoi tool.
