@@ -25,6 +25,10 @@ class Message(BaseModel):
     content: str
     tool_calls: list[ToolCall] = Field(default_factory=list)  # se l'assistente chiede strumenti
     tool_call_id: str | None = None  # nei risultati, l'id della chiamata a cui si risponde
+    # La risposta dell'assistente com'era, blocchi di ragionamento compresi. Claude va
+    # richiamato con la risposta intera prima dei risultati dei tool: il ragionamento di un
+    # turno con tool fa parte della conversazione, e toglierlo è una modifica della storia.
+    blocchi_assistente: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class LLMResponse(BaseModel):
@@ -33,3 +37,7 @@ class LLMResponse(BaseModel):
     cost_eur: Decimal  # Decimal, come la colonna cost_eur dei messaggi
     model: str
     tool_calls: list[ToolCall] = Field(default_factory=list)  # vuota se il modello ha risposto
+    # Perché il modello si è fermato, con i nomi di Anthropic: "end_turn", "tool_use",
+    # "max_tokens" (risposta troncata), "refusal" (rifiutata). None se il provider non lo dice.
+    stop_reason: str | None = None
+    blocchi_assistente: list[dict[str, Any]] = Field(default_factory=list)  # vedi Message

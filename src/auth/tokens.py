@@ -1,4 +1,5 @@
 # Emissione e verifica dei token di accesso.
+import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -12,13 +13,18 @@ ACCESS_TOKEN_TTL = timedelta(minutes=30)
 
 
 def create_access_token(subject: str, role: str) -> str:
-    """Emette un token firmato per l'utente, valido trenta minuti."""
+    """Emette un token firmato per l'utente, valido trenta minuti.
+
+    Il jti è l'identificativo del singolo token: permette di revocarlo con il logout senza
+    revocare gli altri token dello stesso utente.
+    """
     now = datetime.now(UTC)
     payload: dict[str, Any] = {
         "sub": subject,
         "role": role,
         "iat": now,
         "exp": now + ACCESS_TOKEN_TTL,
+        "jti": str(uuid.uuid4()),
     }
     return jwt.encode(payload, settings.jwt_secret, algorithm=ALGORITHM)
 

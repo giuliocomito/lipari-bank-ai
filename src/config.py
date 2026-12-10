@@ -37,6 +37,8 @@ class Settings(BaseSettings):
     default_model: str = "claude-opus-5-5"
     # Quanto ragiona Claude prima di rispondere, e quindi quanto spende: low, medium o high.
     llm_effort: Literal["low", "medium", "high"] = "low"
+    # Dal Giorno 7: il modello piccolo su cui l'agente prosegue quando il budget non basta più.
+    fallback_model: str = "claude-haiku-5-5"
     # Embedding, dal Giorno 5. Anthropic non offre un modello di embedding, quindi si usa
     # bge-m3 in locale, servito da Ollama con un'API compatibile con quella di OpenAI.
     embedding_model: str = "bge-m3"

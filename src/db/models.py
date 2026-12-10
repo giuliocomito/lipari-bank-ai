@@ -18,6 +18,7 @@ from sqlalchemy import (
     String,
     Text,
     false,
+    true,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -144,7 +145,28 @@ class AppUser(Base):
     # Estensione del Giorno 6: la filiale in cui lavora. Vuota per chi sta in sede centrale,
     # che vede i documenti interni di tutte le filiali.
     branch: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    # Un utente disattivato non entra più, anche con un token ancora valido: get_current_user
+    # lo controlla a ogni richiesta. server_default: gli utenti già presenti restano attivi.
+    active: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
     created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC)
+    )
+
+
+class RevokedToken(Base):
+    """I token revocati prima della scadenza, per esempio con il logout.
+
+    Si conserva l'identificativo del token (jti) e non il token: basta a riconoscerlo e, se la
+    tabella venisse letta, non darebbe a nessuno un token da riusare. Le righe servono solo fino
+    alla scadenza del token, dopo la quale la firma lo respinge comunque.
+    """
+
+    __tablename__ = "revoked_tokens"
+
+    jti: Mapped[str] = mapped_column(String(36), primary_key=True)
+    username: Mapped[str] = mapped_column(String(64), index=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    revoked_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(UTC)
     )
 
@@ -156,3 +178,42 @@ class DocumentBranch(Base):
 
     document_id: Mapped[str] = mapped_column(String, primary_key=True)
     branch: Mapped[str] = mapped_column(String(16), primary_key=True, index=True)
+
+
+class ComplianceAlert(Base):
+    """Una segnalazione alla Compliance, aperta dall'unico tool dell'agente che scrive."""
+
+    __tablename__ = "compliance_alerts"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=gen_uuid)
+    account_id: Mapped[str] = mapped_column(ForeignKey("accounts.id"), index=True)
+    opened_by: Mapped[str] = mapped_column(String(64))  # lo username preso dal token
+    reason: Mapped[str] = mapped_column(Text)
+    amount: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    # Conto, operatore, giorno e importo. Unica: la stessa segnalazione ripetuta diventa
+    # impossibile per il database, e non soltanto improbabile per il codice.
+    idempotency_key: Mapped[str] = mapped_column(String(128), unique=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC)
+    )
+
+
+class AgentRun(Base):
+    """Una corsa dell'agente con il suo costo, perché il tetto di spesa giornaliero la conti.
+
+    Senza questa tabella il tetto sommava soltanto i messaggi della chat, e le corse
+    dell'agente, che costano fino a sei chiamate al modello, restavano invisibili.
+    """
+
+    __tablename__ = "agent_runs"
+
+    run_id: Mapped[str] = mapped_column(String(36), primary_key=True)  # lo stesso dei log
+    username: Mapped[str] = mapped_column(String(64), index=True)
+    steps: Mapped[int] = mapped_column(Integer)
+    tool_calls: Mapped[int] = mapped_column(Integer)
+    stopped_by: Mapped[str] = mapped_column(String(16))
+    degraded: Mapped[bool] = mapped_column(Boolean)
+    cost_eur: Mapped[Decimal] = mapped_column(Numeric(12, 6))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC), index=True
+    )

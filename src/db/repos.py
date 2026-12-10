@@ -6,7 +6,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from src.db.models import Account, ChatMessage, ChatSession, Customer, Movement
+from src.db.models import Account, AgentRun, ChatMessage, ChatSession, Customer, Movement
 
 
 class ChatRepository:
@@ -101,13 +101,18 @@ class ChatRepository:
         return list((await self.session.execute(stmt)).all())
 
     async def cost_between(self, inizio: datetime, fine: datetime) -> Decimal:
-        """Somma il costo dei messaggi creati in [inizio, fine); zero se non ce ne sono."""
-        speso = await self.session.scalar(
+        """Somma il costo dei messaggi e delle corse dell'agente in [inizio, fine)."""
+        chat = await self.session.scalar(
             select(func.coalesce(func.sum(ChatMessage.cost_eur), 0)).where(
                 ChatMessage.created_at >= inizio, ChatMessage.created_at < fine
             )
         )
-        return Decimal(speso or 0)
+        agente = await self.session.scalar(
+            select(func.coalesce(func.sum(AgentRun.cost_eur), 0)).where(
+                AgentRun.created_at >= inizio, AgentRun.created_at < fine
+            )
+        )
+        return Decimal(chat or 0) + Decimal(agente or 0)
 
 
 class AccountRepository:

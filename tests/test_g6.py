@@ -123,7 +123,7 @@ def test_il_payload_si_legge_senza_chiave():
     token = create_access_token("mbianchi", "operator")
     payload = token.split(".")[1]
     dati = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
-    assert set(dati) == {"sub", "role", "iat", "exp"} and dati["role"] == "operator"
+    assert set(dati) == {"sub", "role", "iat", "exp", "jti"} and dati["role"] == "operator"
 
 
 async def test_token_alterato_scaduto_e_alg_none_sono_respinti():
