@@ -113,7 +113,12 @@ class ChatService:
         while risposta.tool_calls and giri < GIRI_MASSIMI:
             # il messaggio dell'assistente con le chiamate deve precedere i loro risultati
             messaggi.append(
-                Message(role="assistant", content=risposta.content, tool_calls=risposta.tool_calls)
+                Message(
+                    role="assistant",
+                    content=risposta.content,
+                    tool_calls=risposta.tool_calls,
+                    blocchi_assistente=risposta.blocchi_assistente,  # ragionamento compreso
+                )
             )
             for richiesta in risposta.tool_calls:  # un risultato per ogni chiamata
                 esegui = strumenti.get(richiesta.name)

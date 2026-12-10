@@ -57,6 +57,15 @@ def _strumenti(tools: list[ToolSpec]) -> list[ChatCompletionToolParam]:
     ]
 
 
+# I motivi di arresto di OpenAI tradotti nei nomi di Anthropic, che LLMResponse usa per tutti.
+MOTIVI_DI_ARRESTO = {
+    "stop": "end_turn",
+    "tool_calls": "tool_use",
+    "length": "max_tokens",
+    "content_filter": "refusal",
+}
+
+
 class OpenAIProvider:
     def __init__(self, client: AsyncOpenAI, model: str) -> None:
         if model not in PRICING:  # senza prezzo il costo non verrebbe conteggiato
@@ -69,7 +78,11 @@ class OpenAIProvider:
         return self._model
 
     def _risposta(
-        self, testo: str, usage: CompletionUsage | None, chiamate: list[ToolCall] | None = None
+        self,
+        testo: str,
+        usage: CompletionUsage | None,
+        chiamate: list[ToolCall] | None = None,
+        fine: str | None = None,
     ) -> LLMResponse:
         entrata, uscita = (usage.prompt_tokens, usage.completion_tokens) if usage else (0, 0)
         prezzo_in, prezzo_out = PRICING[self._model]
@@ -79,6 +92,7 @@ class OpenAIProvider:
             cost_eur=(entrata * prezzo_in + uscita * prezzo_out) / 1000,
             model=self._model,
             tool_calls=chiamate or [],
+            stop_reason=MOTIVI_DI_ARRESTO.get(fine or "", fine),
         )
 
     async def complete(
@@ -100,7 +114,9 @@ class OpenAIProvider:
             for c in messaggio.tool_calls or []
             if c.type == "function"
         ]
-        return self._risposta(messaggio.content or "", r.usage, chiamate)
+        return self._risposta(
+            messaggio.content or "", r.usage, chiamate, r.choices[0].finish_reason
+        )
 
     async def stream(
         self, messages: list[Message], max_tokens: int = 500

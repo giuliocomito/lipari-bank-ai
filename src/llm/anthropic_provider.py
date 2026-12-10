@@ -2,7 +2,7 @@ import json
 import logging
 from collections.abc import AsyncGenerator, Sequence
 from decimal import Decimal
-from typing import Literal
+from typing import Literal, cast
 
 import anthropic
 from anthropic import AsyncAnthropic, omit
@@ -49,6 +49,9 @@ def _dividi(messages: list[Message]) -> tuple[str, list[MessageParam]]:
             risultati = []
         if m.role == "user":
             resto.append({"role": "user", "content": m.content})
+        elif m.role == "assistant" and m.blocchi_assistente:
+            # la risposta com'era arrivata, ragionamento compreso, senza ricostruirla
+            resto.append(cast(MessageParam, {"role": "assistant", "content": m.blocchi_assistente}))
         elif m.role == "assistant" and m.tool_calls:
             blocchi: list[TextBlockParam | ToolUseBlockParam] = []
             if m.content:
@@ -105,6 +108,8 @@ class AnthropicProvider:
             tokens_used=usage.input_tokens + usage.output_tokens,
             cost_eur=(usage.input_tokens * prezzo_in + usage.output_tokens * prezzo_out) / 1000,
             model=self._model,
+            stop_reason=stop_reason,
+            blocchi_assistente=[b.model_dump(mode="json", exclude_none=True) for b in blocchi],
             tool_calls=[
                 ToolCall(id=b.id, name=b.name, arguments=json.dumps(b.input))
                 for b in blocchi
