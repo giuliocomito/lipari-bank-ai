@@ -4,11 +4,8 @@ Il modello è un finto che segue un copione: ogni chiamata restituisce la rispos
 Così il test decide che cosa «pensa» il modello e controlla soltanto il codice del ciclo.
 """
 
-import json
 import logging
-from collections.abc import AsyncGenerator
 from decimal import Decimal
-from typing import Any
 
 import httpx2
 import pytest
@@ -22,52 +19,18 @@ from src.agents.loop import (
 )
 from src.agents.registry import Tool, impronta
 from src.llm.anthropic_provider import AnthropicProvider
-from src.llm.types import LLMResponse, Message, ToolCall, ToolSpec
-from tests.finti import CLAUDE, Registro, anthropic_finto, messaggio_anthropic
+from src.llm.types import Message
+from tests.finti import (
+    CLAUDE,
+    ModelloCopione,
+    Registro,
+    anthropic_finto,
+    chiede,
+    messaggio_anthropic,
+    risponde,
+)
 
 DOMANDA = [Message(role="system", content="sei un agente"), Message(role="user", content="ciao")]
-
-
-class ModelloCopione:
-    """Restituisce le risposte del copione una dopo l'altra e registra che cosa ha ricevuto."""
-
-    model = "copione"
-
-    def __init__(self, *risposte: LLMResponse) -> None:
-        self.copione = list(risposte)
-        self.ricevuti: list[list[Message]] = []
-
-    async def complete(
-        self, messages: list[Message], max_tokens: int = 500, tools: list[ToolSpec] | None = None
-    ) -> LLMResponse:
-        self.ricevuti.append(list(messages))
-        return self.copione.pop(0)
-
-    async def stream(
-        self, messages: list[Message], max_tokens: int = 500
-    ) -> AsyncGenerator[str | LLMResponse, None]:
-        raise NotImplementedError
-        yield ""  # pragma: no cover
-
-
-def risponde(contenuto: str, costo: str = "0.001") -> LLMResponse:
-    return LLMResponse(
-        content=contenuto, tokens_used=10, cost_eur=Decimal(costo), model="copione",
-        stop_reason="end_turn",
-    )  # fmt: skip
-
-
-def chiede(
-    nome: str, argomenti: dict[str, Any], costo: str = "0.001", id_: str = "t1"
-) -> LLMResponse:
-    return LLMResponse(
-        content="",
-        tokens_used=10,
-        cost_eur=Decimal(costo),
-        model="copione",
-        stop_reason="tool_use",
-        tool_calls=[ToolCall(id=id_, name=nome, arguments=json.dumps(argomenti))],
-    )
 
 
 class SaldoArgs(BaseModel):

@@ -7,6 +7,7 @@ from decimal import Decimal
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from httpx import ASGITransport, AsyncClient
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -20,12 +21,17 @@ from src.agents.tools import (
     SegnalazioneArgs,
     build_tools_for,
 )
+from src.api.advice import limiter
+from src.api.agent import PROMPT
+from src.auth.deps import get_current_user
 from src.db.models import ComplianceAlert
 from src.db.repos import AccountRepository, MovementRepository
 from src.db.session import AsyncSessionLocal, engine
+from src.llm.factory import get_llm_provider
+from src.main import app
 from src.services.alerts import AlertService
 from src.services.retrieval_service import RetrievalResult, RetrievalService
-from tests.finti import MARCO, ModelloEco, embedder_finto
+from tests.finti import MARCO, ModelloCopione, ModelloEco, chiede, embedder_finto, risponde
 
 CLIENTE_DI_MARCO = "C-10234"  # Paolo Ferri, nel portafoglio di mbianchi
 CLIENTE_ALTRUI = "C-20417"  # Anna Greco, nel portafoglio di pgalli, di un'altra filiale
@@ -187,3 +193,69 @@ async def test_nessuna_segnalazione_su_un_conto_altrui(
     )
     assert esito == NON_DISPONIBILE
     assert await session.scalar(select(func.count()).select_from(ComplianceAlert)) == 0
+
+
+# ---------------------------------------------------------------- l'endpoint
+
+
+@pytest.fixture
+def client() -> AsyncClient:
+    limiter.reset()  # il contatore del limite vive per tutta la sessione di test
+    return AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
+
+
+def _con_modello(monkeypatch: pytest.MonkeyPatch, llm: ModelloCopione) -> None:
+    # monkeypatch rimette il modello del conftest alla fine del test
+    monkeypatch.setitem(app.dependency_overrides, get_llm_provider, lambda: llm)
+
+
+async def test_l_agente_risponde_con_i_dati_del_portafoglio(
+    session: AsyncSession, client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    llm = ModelloCopione(
+        chiede("find_customer_accounts", {"customer_id": CLIENTE_DI_MARCO}),
+        risponde("Paolo Ferri ha tre conti."),
+    )
+    _con_modello(monkeypatch, llm)
+    async with client as c:
+        r = await c.post("/api/ai/agent", json={"message": "Che conti ha il cliente C-10234?"})
+
+    assert r.status_code == 200
+    corpo = r.json()
+    assert corpo["reply"] == "Paolo Ferri ha tre conti."
+    assert (corpo["steps"], corpo["tool_calls"], corpo["stopped_by"]) == (2, 1, "model")
+    assert corpo["cost_eur"] == 0.002
+    # il risultato del tool arriva dal database, letto per l'operatore del token
+    assert CONTO_DI_MARCO in llm.ricevuti[1][-1].content
+    assert llm.ricevuti[0][0].content == PROMPT
+
+
+async def test_il_cliente_altrui_non_esiste_per_l_agente(
+    session: AsyncSession, client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    llm = ModelloCopione(
+        chiede("find_customer_accounts", {"customer_id": CLIENTE_ALTRUI}),
+        risponde("Il cliente non risulta nel tuo portafoglio."),
+    )
+    _con_modello(monkeypatch, llm)
+    async with client as c:
+        r = await c.post("/api/ai/agent", json={"message": "Conti del cliente C-20417"})
+
+    assert r.status_code == 200
+    assert llm.ricevuti[1][-1].content == NON_DISPONIBILE
+
+
+async def test_senza_token_l_agente_non_parte(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delitem(app.dependency_overrides, get_current_user)  # torna il login vero
+    async with client as c:
+        r = await c.post("/api/ai/agent", json={"message": "ciao"})
+    assert r.status_code == 401
+
+
+@pytest.mark.parametrize("messaggio", ["", "x" * 2001])
+async def test_messaggio_fuori_misura(client: AsyncClient, messaggio: str) -> None:
+    async with client as c:
+        r = await c.post("/api/ai/agent", json={"message": messaggio})
+    assert r.status_code == 422

@@ -16,7 +16,7 @@ from src.auth.deps import UserContext
 from src.db.models import DIMENSIONI_EMBEDDING
 from src.llm.embedding_client import EmbeddingClient
 from src.llm.rewriter import QueryRewriter
-from src.llm.types import LLMResponse, Message, ToolSpec
+from src.llm.types import LLMResponse, Message, ToolCall, ToolSpec
 from src.services.categorize_rules import categorizza
 from src.types.categorize import CategorizeRequest, CategorizeResponse
 
@@ -311,3 +311,46 @@ GIULIA = UserContext(username="grossi", role="compliance_lead")
 def riscrittore_spento() -> QueryRewriter:
     """Il riscrittore dei test che non riguardano la riscrittura: la domanda passa invariata."""
     return QueryRewriter(ModelloEco(), "", enabled=False)
+
+
+# Il ciclo dell'agente: un modello che segue un copione deciso dal test.
+class ModelloCopione:
+    """Restituisce le risposte del copione una dopo l'altra e registra che cosa ha ricevuto."""
+
+    model = "copione"
+
+    def __init__(self, *risposte: LLMResponse) -> None:
+        self.copione = list(risposte)
+        self.ricevuti: list[list[Message]] = []
+
+    async def complete(
+        self, messages: list[Message], max_tokens: int = 500, tools: list[ToolSpec] | None = None
+    ) -> LLMResponse:
+        self.ricevuti.append(list(messages))
+        return self.copione.pop(0)
+
+    async def stream(
+        self, messages: list[Message], max_tokens: int = 500
+    ) -> AsyncGenerator[str | LLMResponse, None]:
+        raise NotImplementedError
+        yield ""  # pragma: no cover
+
+
+def risponde(contenuto: str, costo: str = "0.001") -> LLMResponse:
+    return LLMResponse(
+        content=contenuto, tokens_used=10, cost_eur=Decimal(costo), model="copione",
+        stop_reason="end_turn",
+    )  # fmt: skip
+
+
+def chiede(
+    nome: str, argomenti: dict[str, Any], costo: str = "0.001", id_: str = "t1"
+) -> LLMResponse:
+    return LLMResponse(
+        content="",
+        tokens_used=10,
+        cost_eur=Decimal(costo),
+        model="copione",
+        stop_reason="tool_use",
+        tool_calls=[ToolCall(id=id_, name=nome, arguments=json.dumps(argomenti))],
+    )
