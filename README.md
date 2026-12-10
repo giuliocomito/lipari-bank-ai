@@ -16,6 +16,7 @@ registra anche il costo sostenuto.
 | 4 | modello linguistico, costi e streaming | `g4` | [g4.md](docs/giorni/g4.md) | [G4.md](docs/ai-review/G4.md) |
 | 5 | ricerca nei documenti con indicazione delle fonti (RAG) e taratura della soglia | `g5` | [g5.md](docs/giorni/g5.md) | [G5.md](docs/ai-review/G5.md) |
 | 6 | autenticazione con JWT, documenti filtrati per ruolo e per filiale, riscrittura della domanda | | [g6.md](docs/giorni/g6.md) | [G6.md](docs/ai-review/G6.md) |
+| 7 | agente con tool scritto a mano, segnalazioni alla Compliance, budget stimato prima della chiamata | | [g7.md](docs/giorni/g7.md) | [G7.md](docs/ai-review/G7.md) |
 
 Ogni etichetta conserva il codice nello stato in cui si trovava al momento della consegna: il
 comando `git checkout g2`, per esempio, riporta il progetto alla fine del Giorno 2. I diari
@@ -66,6 +67,29 @@ ricerca approssimata. Con la ricerca iterativa di pgvector, che continua a
 scorrere l'indice finché i passaggi che superano il filtro sono sufficienti, le domande senza
 risultati scendono a 0 su 50 e il richiamo sale al 94%. I dettagli si trovano nel
 [diario del Giorno 6](docs/giorni/g6.md).
+
+## Estensione del Giorno 7: il budget stimato prima della chiamata
+
+Il Blueprint controlla il costo della corsa dopo ogni chiamata al modello, e quindi la chiamata
+che supera il tetto è già stata pagata. Nel progetto, prima di ogni passo, il ciclo stima il costo
+massimo della chiamata successiva: l'input dai caratteri della conversazione e degli schemi dei
+tool, l'output come se il modello usasse tutti i `max_tokens`. Se con Opus la corsa supererebbe
+il tetto, il ciclo prosegue con Haiku, che costa quaranta volte meno; se non basta neppure Haiku,
+si ferma e lo dichiara con `stopped_by="budget"`. La risposta indica con `degraded` se una parte
+della corsa è passata al modello di riserva.
+
+```bash
+uv run pytest tests/test_pw_g7.py -s -q                    # la tabella: senza stima, con stima, con Haiku
+uv run pytest tests/test_g7.py tests/test_agent_loop.py -q # il muro, l'idempotenza, le uscite, la traccia
+```
+
+Ho scelto di stimare il costo prima della chiamata contando l'output nel caso peggiore, e di
+proseguire con Haiku invece di fermarmi quando Opus non rientra più nel tetto. Ho scartato la
+stima sulla media dei passi già fatti, che allunga le corse ma non garantisce il tetto, e il
+semplice aumento del budget, che a sei passi sarebbe dovuto salire da 0,05 a 0,20 €. Nei cinque
+scenari simulati con il listino vero lo sforamento del tetto scende da un massimo del 48% a zero,
+e con Haiku quattro corse su cinque arrivano a sei passi restando sotto 0,05 €. I dettagli si
+trovano nel [diario del Giorno 7](docs/giorni/g7.md).
 
 ## Installazione e avvio
 
